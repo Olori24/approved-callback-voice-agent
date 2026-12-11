@@ -24,10 +24,13 @@ Twilio Console → Phone Numbers → Manage → Buy a number:
 
 ## 3. Deploy the server (Fikayo prepares, you approve host)
 
+Full plan, host comparison, guards and runbook: [DEPLOYMENT.md](DEPLOYMENT.md).
+Primary host: Render Free (`render.yaml`), no card; Railway Free as backup.
+
 The app needs a public HTTPS/WSS host:
-- Start command: `npm install ws && npm start`
-- Environment: `PORT` (host-provided) and
-  `PUBLIC_WSS_URL=wss://YOUR-HOST/relay`
+- Start command: `npm start` (build: `npm install --omit=dev`)
+- Environment: `PORT` is host-provided; `PUBLIC_WSS_URL` is auto-derived
+  on Render/Railway/Fly. Guard vars: see `.env.example`.
 - Verify: `https://YOUR-HOST/health` returns OK, and
   `https://YOUR-HOST/twiml?leadId=lead-demo-1` returns Conversation Relay TwiML.
 
@@ -37,7 +40,7 @@ Twilio Console → Phone Numbers → Manage → Active numbers → your number �
 Voice Configuration:
 - "A call comes in": Webhook
 - URL: `https://YOUR-HOST/twiml?leadId=lead-demo-1`
-- HTTP method: GET
+- HTTP method: POST (lets allowlist/signature guards see the caller)
 - Save.
 
 When someone dials the number, Twilio fetches that URL, receives TwiML

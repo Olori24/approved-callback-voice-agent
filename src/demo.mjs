@@ -1,6 +1,10 @@
 // Local end-to-end simulation — no Twilio account, no phone call, no cost.
 // Run: npm run demo
+// Shows: approval gate, AI disclosure + consent, barge-in with recap,
+// pricing guardrail, qualification, book_followup tool call, CRM outcome,
+// audit trail (including tool calls).
 import { CallbackQueue } from "./engine.mjs";
+import { RelayBridge, summarizeLatency } from "./twilio.mjs";
 
 const queue = new CallbackQueue();
 
@@ -15,23 +19,31 @@ queue.approveCallback("lead-1", {
   deferTopics: ["pricing", "coverage", "claims"],
 });
 
-console.log("\n3) The call");
-const session = queue.startCall("lead-1");
-const script = [
-  null, // greeting
+console.log("\n3) The call, over the real Conversation Relay bridge (streamed TTS chunks)");
+const sent = [];
+const bridge = new RelayBridge(queue, (payload) => sent.push(JSON.parse(payload)), { silenceMs: 0 });
+const say = (label, action) => { if (action?.text) console.log(`${label}: ${action.text}`); };
+
+say("AGENT ", await bridge.handleMessage(JSON.stringify({ type: "setup", customParameters: { leadId: "lead-1" } })));
+console.log("CALLER: [interrupts mid-greeting] wait—");
+const yielded = await bridge.handleMessage(JSON.stringify({ type: "interrupt", utteranceUntilInterrupt: "Hello Adaeze, this is an AI" }));
+console.log(`AGENT : [yields instantly, heard ~${Math.round(yielded.heardFraction * 100)}% — does not talk over the caller]`);
+console.log("CALLER: wait");
+say("AGENT ", await bridge.handleMessage(JSON.stringify({ type: "prompt", voicePrompt: "wait", last: true })));
+for (const line of [
   "Yes, go ahead.",
-  "Wait — how much will the premium cost?",
+  "How much will the premium cost?",
   "I need to renew my motor insurance before it expires.",
   "This week, it expires on Friday.",
   "WhatsApp is better.",
-];
-for (const line of script) {
-  const action = line === null ? session.greeting() : session.handleUtterance(line);
-  if (line) console.log(`CALLER: ${line}`);
-  console.log(`AGENT : ${action.text}`);
+]) {
+  console.log(`CALLER: ${line}`);
+  say("AGENT ", await bridge.handleMessage(JSON.stringify({ type: "prompt", voicePrompt: line, last: true })));
 }
+const chunks = sent.filter((m) => m.type === "text");
+console.log(`\n   [${chunks.length} streamed TTS chunks sent, last=${chunks.at(-1).last}; turn latency ${JSON.stringify(summarizeLatency(bridge.turnLatencies))}]`);
 
-console.log("\n4) Structured CRM outcome");
+console.log("\n4) Structured CRM outcome (note the book_followup tool result)");
 console.log(JSON.stringify(queue.leads.get("lead-1").outcome, null, 2));
 console.log("\n5) Audit trail");
-for (const event of queue.audit) console.log(`   ${event.at}  ${event.event}  ${event.leadId ?? ""}`);
+for (const event of queue.audit) console.log(`   ${event.at}  ${event.event}  ${event.leadId ?? ""}${event.tool ? `  tool=${event.tool} ok=${event.ok}` : ""}`);

@@ -39,31 +39,45 @@ opposite of a robocall: an agent that is not allowed to dial until a named
 human approves the callback and sets its boundaries.
 
 ### What it does
-A missed enquiry enters a queue. A human approves the callback, the only
-product facts the agent may state, and the topics it must defer (pricing,
-coverage, claims). The agent then calls through Twilio Conversation Relay,
-discloses it is AI, checks consent, and qualifies the lead in three short
-questions. Price and coverage questions get only approved facts plus a human
-follow-up — never a guessed number. Opt-outs suppress the number permanently,
-low-confidence speech and requests for a human hand off with a summary, and
-every call writes a structured CRM outcome and audit trail.
+A missed enquiry enters a queue. A human approves the callback in the
+dashboard, the only product facts the agent may state, and the topics it
+must defer (pricing, coverage, claims). The agent then calls through Twilio
+Conversation Relay, discloses it is AI, checks consent, and qualifies the
+lead in three short questions. The caller can interrupt at any moment: the
+agent yields instantly and recaps what was missed instead of restarting.
+Price and coverage questions get only approved facts plus a human follow-up
+— never a guessed number. Fenced tool calls do the work (crm_lookup,
+book_followup, request_handoff); opt-outs suppress the number permanently;
+low-confidence speech gets one honest reprompt before handoff; every call
+writes a structured CRM outcome, booking/ticket reference and audit trail.
 
 ### How we built it
-A zero-dependency Node.js call engine (approval queue, consent/qualification
-state machine, guardrails, audit trail) bridged to Twilio Conversation Relay
-over WebSocket, with TwiML generation, interruption handling and a DTMF
-"talk to a human" escape hatch. Sixteen unit tests cover the approval gate,
-consent, guardrails, opt-out suppression, handoff and the Relay bridge. The
-dialogue is deterministic in this prototype so every guardrail is testable;
-the production step is an LLM constrained inside the same boundaries.
+A zero-dependency Node.js policy engine (approval queue,
+consent/qualification state machine, guardrails, audit trail) bridged to
+Twilio Conversation Relay over WebSocket. Replies stream to TTS in sentence
+chunks; partial transcripts pre-arm guardrails; barge-in aborts generation
+and yields the floor; DTMF 9/0/1 gives human/opt-out/repeat. An optional
+streaming LLM (any OpenAI-compatible API) phrases the engine's intended
+act through a boundary firewall that blocks unapproved prices and promises,
+with deterministic fallback — the model can improve wording, never exceed
+the human's approval. 45 unit tests (CI, Node 20/22) cover the approval
+gate, consent, guardrails, tools, firewall, streaming, barge-in, silence,
+dashboard and the Relay bridge. Engine-side turn latency measured locally:
+p50 0.003 ms / p95 0.024 ms (transcript to first chunk, excl. Twilio
+STT/TTS/network); live per-turn latency is reported at /api/metrics.
 
 ### Challenges
 Making the safety rules structural rather than prompt-deep: the engine
-refuses unapproved or suppressed numbers even on the wire, before any speech.
+refuses unapproved or suppressed numbers even on the wire, before any
+speech; tool calls are fenced to the approved lead; model sentences pass a
+firewall before they are spoken. And making safety feel natural: yielding
+instantly on barge-in, recapping instead of restarting, reprompting once
+on a bad line instead of guessing or ejecting the caller.
 
 ### What's next
-LLM dialogue inside the approval boundaries, a human approval dashboard, and
-CRM integrations — keeping the rule that a person approves every callback.
+Live-call tuning on a real number (voice, hints, latency), real CRM/booking
+integrations behind the same fenced tools, and multi-language callbacks —
+keeping the rule that a person approves every callback.
 
 Development was AI-assisted under the entrant's direction and review. All demo
 data is synthetic.
@@ -76,11 +90,14 @@ data is synthetic.
 2. **0:15–0:40** — Show the queue: enquiry arrives, call button disabled
    until a human approves and sets boundaries (approved facts, deferred
    topics).
-3. **0:40–1:40** — Live call continues: consent, three qualification
-   questions, caller interrupts, agent yields; caller asks the price, agent
-   states only the approved fact and defers the exact figure to a person.
-4. **1:40–2:20** — Structured CRM outcome and audit trail appear: summary,
-   answers, approver, transcript. Show an opt-out suppressing a number.
+3. **0:40–1:40** — Live call continues: consent, caller interrupts
+   mid-sentence, agent yields instantly then recaps; three qualification
+   questions; caller asks the price, agent states only the approved fact
+   and defers the exact figure to a person. Press 9 once to show the human
+   escape hatch (or 0 for opt-out on a second short clip).
+4. **1:40–2:20** — Dashboard: structured CRM outcome with booking
+   reference, audit trail incl. tool calls, latency metrics. Show an
+   opt-out suppressing a number.
 5. **2:20–2:50** — Architecture in one diagram; who it is for; close:
    "Approved Callback. The AI does the calling. A human stays in charge."
 
@@ -103,7 +120,9 @@ data is synthetic.
 
 ## Remaining build work for Fikayo (after approval)
 
-- Deployable server config (free-tier host) + environment template.
-- Approval dashboard page (queue, approve/reject, audit view).
-- Optional LLM dialogue layer constrained to approved facts.
-- Demo recording support: script timing, captions, thumbnail.
+- [x] Deployable server config + spend guards (docs/DEPLOYMENT.md)
+- [x] Approval dashboard (queue, approve/reject, audit, metrics)
+- [x] Optional LLM layer constrained to approved facts + firewall
+- [x] Architecture write-up (docs/ARCHITECTURE.md) + CI + latency bench
+- [ ] Live-call tuning once number/host exist (voice, hints, real latency)
+- [ ] Demo recording support: script timing, captions, thumbnail

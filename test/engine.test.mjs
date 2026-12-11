@@ -56,6 +56,9 @@ test("full qualification writes structured CRM outcome and summary", () => {
   assert.equal(outcome.answers.timeline, "This week.");
   assert.match(outcome.summary, /Adaeze — qualified/);
   assert.match(outcome.summary, /approved by operator/);
+  assert.equal(outcome.booking.channel, "whatsapp");
+  assert.match(outcome.booking.reference, /^ACB-/);
+  assert.deepEqual(outcome.metrics.toolCalls.map((t) => t.tool), ["crm_lookup", "book_followup"]);
 });
 
 test("pricing question: approved fact only, exact price deferred to human", () => {
@@ -90,14 +93,18 @@ test("opt-out suppresses the number permanently", () => {
   );
 });
 
-test("low-confidence speech hands off instead of guessing", () => {
+test("low-confidence speech: one reprompt, then handoff instead of guessing", () => {
   const queue = approvedQueue();
   const session = queue.startCall("l1");
   session.greeting();
   session.handleUtterance("Yes.");
-  const action = session.handleUtterance("mumbled words", { confidence: 0.2 });
+  const reprompt = session.handleUtterance("mumbled words", { confidence: 0.2 });
+  assert.equal(reprompt.handoff, false);
+  assert.match(reprompt.text, /say that once more/);
+  const action = session.handleUtterance("still mumbling", { confidence: 0.2 });
   assert.equal(action.handoff, true);
   assert.equal(queue.leads.get("l1").outcome.handoffReason, "low_confidence");
+  assert.equal(queue.leads.get("l1").outcome.handoffTicket.reason, "low_confidence");
 });
 
 test("caller asking for a human gets a human handoff", () => {
@@ -110,12 +117,28 @@ test("caller asking for a human gets a human handoff", () => {
   assert.equal(queue.leads.get("l1").outcome.handoffReason, "caller_requested_human");
 });
 
-test("interruption is acknowledged and the call continues", () => {
+test("barge-in: agent yields instantly, then recaps instead of restarting", () => {
   const session = approvedQueue().startCall("l1");
   session.greeting();
-  const action = session.handleInterrupt("wait");
-  assert.match(action.text, /go ahead, I'm listening/);
-  assert.equal(action.endCall, false);
+  const yielded = session.handleInterrupt("Hello Adaeze, this is an AI");
+  assert.equal(yielded.type, "listen");
+  assert.equal(yielded.text, ""); // never talks over the caller
+  assert.ok(yielded.heardFraction > 0 && yielded.heardFraction < 0.6);
+  const recap = session.handleUtterance("wait");
+  assert.match(recap.text, /Quick recap/);
+  assert.match(recap.text, /okay time for two quick minutes/);
+  assert.equal(recap.endCall, false);
+});
+
+test("barge-in with a substantive point processes that point, question kept", () => {
+  const session = approvedQueue().startCall("l1");
+  session.greeting();
+  session.handleUtterance("Yes.");
+  session.handleInterrupt("So I can pass the right details");
+  const action = session.handleUtterance("How much is the premium?");
+  assert.match(action.text, /won't guess/);
+  const next = session.handleUtterance("Renew my motor insurance.");
+  assert.match(next.text, /when are you hoping/);
 });
 
 test("audit trail records the full lifecycle", () => {
@@ -124,7 +147,8 @@ test("audit trail records the full lifecycle", () => {
   session.greeting();
   session.handleUtterance("No, busy.");
   const events = queue.audit.map((e) => e.event);
-  assert.deepEqual(events, ["lead_received", "callback_approved", "call_started", "call_outcome"]);
+  assert.deepEqual(events, ["lead_received", "callback_approved", "call_started", "tool_call", "call_outcome"]);
+  assert.equal(queue.audit[3].tool, "crm_lookup");
 });
 
 test("TwiML connects to Conversation Relay with lead parameter and escaping", () => {
@@ -134,31 +158,33 @@ test("TwiML connects to Conversation Relay with lead parameter and escaping", ()
   assert.throws(() => conversationRelayTwiml({ websocketUrl: "ws://insecure", leadId: "l1" }), /wss/);
 });
 
-test("relay bridge: setup speaks greeting, prompt advances, end is sent", () => {
+test("relay bridge: setup speaks greeting, prompt advances, end is sent", async () => {
   const sent = [];
   const bridge = new RelayBridge(approvedQueue(), (payload) => sent.push(JSON.parse(payload)));
-  bridge.handleMessage(JSON.stringify({ type: "setup", customParameters: { leadId: "l1" } }));
+  await bridge.handleMessage(JSON.stringify({ type: "setup", customParameters: { leadId: "l1" } }));
   assert.equal(sent[0].type, "text");
   assert.match(sent[0].token, /AI assistant/);
-  bridge.handleMessage(JSON.stringify({ type: "prompt", voicePrompt: "No, bad time." }));
+  await bridge.handleMessage(JSON.stringify({ type: "prompt", voicePrompt: "No, bad time.", last: true }));
   assert.equal(sent.at(-1).type, "end");
 });
 
-test("relay bridge refuses unapproved lead on the wire", () => {
+test("relay bridge refuses unapproved lead on the wire", async () => {
   const queue = new CallbackQueue();
   queue.addLead({ id: "l9", name: "A", phone: "+1", enquiry: "x" });
   const sent = [];
   const bridge = new RelayBridge(queue, (payload) => sent.push(JSON.parse(payload)));
-  const result = bridge.handleMessage(JSON.stringify({ type: "setup", customParameters: { leadId: "l9" } }));
+  const result = await bridge.handleMessage(JSON.stringify({ type: "setup", customParameters: { leadId: "l9" } }));
   assert.equal(result.type, "refused");
   assert.deepEqual(sent, [{ type: "end" }]);
 });
 
-test("relay bridge: DTMF 9 is the human escape hatch", () => {
+test("relay bridge: DTMF 9 is the human escape hatch, 1 repeats, 0 opts out", async () => {
   const queue = approvedQueue();
-  const bridge = new RelayBridge(queue, () => {});
-  bridge.handleMessage(JSON.stringify({ type: "setup", customParameters: { leadId: "l1" } }));
-  bridge.handleMessage(JSON.stringify({ type: "prompt", voicePrompt: "Yes." }));
-  const action = bridge.handleMessage(JSON.stringify({ type: "dtmf", digit: "9" }));
+  const bridge = new RelayBridge(queue, () => {}, { silenceMs: 0 });
+  await bridge.handleMessage(JSON.stringify({ type: "setup", customParameters: { leadId: "l1" } }));
+  const repeated = await bridge.handleMessage(JSON.stringify({ type: "dtmf", digit: "1" }));
+  assert.match(repeated.text, /okay time for two quick minutes/);
+  await bridge.handleMessage(JSON.stringify({ type: "prompt", voicePrompt: "Yes.", last: true }));
+  const action = await bridge.handleMessage(JSON.stringify({ type: "dtmf", digit: "9" }));
   assert.equal(action.handoff, true);
 });

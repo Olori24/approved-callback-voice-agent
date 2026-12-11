@@ -1,1 +1,20 @@
-{"description":"Human-approved AI callback agent for service SMEs, built for Twilio Conversation Relay. A human approves every callback and its boundaries before the agent dials; the agent discloses it is AI, qualifies without inventing prices or promises, writes a structured CRM update with an audit trail, and hands off to a person when consent or confidence fails.","engines":{"node":">=20"},"license":"MIT","name":"approved-callback-voice-agent","optionalDependencies":{"ws":"^8.18.0"},"scripts":{"demo":"node src/demo.mjs","start":"node src/server.mjs","test":"node --test"},"type":"module","version":"0.1.0"}
+{
+  "description": "Human-approved AI callback agent for service SMEs, built for Twilio Conversation Relay. A human approves every callback and its boundaries before the agent dials; the agent discloses it is AI, qualifies without inventing prices or promises, writes a structured CRM update with an audit trail, and hands off to a person when consent or confidence fails.",
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "name": "approved-callback-voice-agent",
+  "optionalDependencies": {
+    "ws": "^8.18.0"
+  },
+  "scripts": {
+    "demo": "node src/demo.mjs",
+    "start": "node src/server.mjs",
+    "test": "node --test",
+    "verify": "node scripts/verify-deployment.mjs",
+    "bench": "node src/bench.mjs"
+  },
+  "type": "module",
+  "version": "0.2.0"
+}

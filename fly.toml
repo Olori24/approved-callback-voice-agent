@@ -1,0 +1,34 @@
+# Fly.io — NOT the primary host: the $5/mo Free plan requires a card and
+# crossing $5 bills the whole month (see docs/DEPLOYMENT.md). Kept so the
+# same Docker image can move there if a card is ever acceptable.
+# Rename `app` to a unique name before `fly launch --no-deploy`.
+app = "approved-callback"
+primary_region = "fra"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  PORT = "8080"
+  CALLS_ENABLED = "true"
+  MAX_CALL_SECONDS = "180"
+  MAX_CONCURRENT_CALLS = "2"
+  MAX_CALLS_PER_DAY = "15"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "suspend"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "10s"
+    method = "GET"
+    path = "/health"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

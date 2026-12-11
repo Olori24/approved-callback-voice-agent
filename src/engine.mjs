@@ -5,7 +5,18 @@
 // topics that must be deferred to a person). During the call the agent
 // discloses it is AI, checks consent, qualifies the lead, refuses to invent
 // prices/promises/coverage, and hands off when consent or confidence fails.
-// Every step is written to an audit trail.
+// Every step — including every tool call, allowed or refused — is written
+// to an audit trail.
+//
+// Real-time behaviour lives here too, so it is testable without a phone:
+//   - Barge-in: on interrupt the agent yields immediately (it does not talk
+//     over the caller), remembers how much of its sentence was heard, and
+//     can recap/resume instead of restarting or losing the question.
+//   - Partial transcripts are classified speculatively (intent pre-arming)
+//     but never acted on until the final transcript arrives.
+//   - Low-confidence speech gets one reprompt before handoff; silence gets
+//     one gentle check-in before a polite close. No dead air, no guessing.
+import { ToolRegistry } from "./tools.mjs";
 
 const OPT_OUT = /\b(stop|do not call|don't call|remove me|unsubscribe|leave me alone)\b/i;
 const NEGATIVE = /\b(no|not now|busy|bad time|later)\b/i;
@@ -13,13 +24,27 @@ const AFFIRMATIVE = /\b(yes|yeah|yep|sure|okay|ok|go ahead|fine)\b/i;
 const HUMAN_REQUEST = /\b(human|person|agent|someone real|representative|talk to)\b/i;
 const PRICE_QUESTION = /\b(price|cost|how much|premium|quote|fee|charge)\b/i;
 const COVERAGE_QUESTION = /\b(cover|coverage|covered|claim|exclusion|policy)\b/i;
+const RESUME_CUE = /^(wait|hold on|hang on|sorry|one moment|just a moment|actually wait)\b[.! ]*$/i;
+
+/** Classify an utterance (final or partial) into a guardrail intent. */
+export function detectIntent(text) {
+  const utterance = String(text ?? "");
+  if (OPT_OUT.test(utterance)) return "opt_out";
+  if (HUMAN_REQUEST.test(utterance)) return "human_request";
+  if (PRICE_QUESTION.test(utterance)) return "pricing";
+  if (COVERAGE_QUESTION.test(utterance)) return "coverage";
+  return null;
+}
 
 export class CallbackQueue {
-  constructor({ now = () => new Date().toISOString() } = {}) {
+  constructor({ now = () => new Date().toISOString(), tools } = {}) {
     this.now = now;
     this.leads = new Map();
     this.suppressionList = new Set();
     this.audit = [];
+    this.tools = tools ?? new ToolRegistry({
+      onAudit: (leadId, detail) => this.#log("tool_call", leadId, detail),
+    });
   }
 
   #log(event, leadId, detail = {}) {
@@ -107,36 +132,134 @@ export class CallSession {
     this.transcript = [];
     this.ended = false;
     this.handoffReason = null;
+    this.booking = null;
+    this.handoffTicket = null;
+    this.lastAgentText = "";
+    this.interrupted = null;
+    this.lowConfidenceStrikes = 0;
+    this.silenceChecks = 0;
+    this.metrics = { turns: 0, interruptions: 0, partialPrompts: 0, reprompts: 0, toolCalls: [] };
   }
 
-  #say(text) {
+  #tool(name, args) {
+    const result = this.queue.tools.execute(name, args, { lead: this.lead, approval: this.lead.approval });
+    this.metrics.toolCalls.push({ tool: name, ok: result.ok });
+    return result;
+  }
+
+  #say(text, act = "speak") {
     this.transcript.push({ speaker: "agent", text });
-    return { type: "say", text, endCall: this.ended, handoff: Boolean(this.handoffReason) };
+    this.lastAgentText = text;
+    return { type: "say", act, text, endCall: this.ended, handoff: Boolean(this.handoffReason) };
+  }
+
+  /** The question the caller is currently being asked (for recap/repeat). */
+  currentPrompt() {
+    if (this.stage === "consent") return "Is now an okay time for two quick minutes?";
+    if (this.stage === "qualifying") return QUESTIONS[Math.min(this.questionIndex, QUESTIONS.length - 1)].prompt;
+    return "Shall we continue?";
   }
 
   /** Opening line: AI disclosure + why we are calling + consent check. */
   greeting() {
-    const { name, enquiry, approval } = this.lead;
+    const { name, enquiry } = this.lead;
     this.stage = "consent";
+    this.#tool("crm_lookup", { leadId: this.lead.id });
     return this.#say(
       `Hello ${name}, this is an AI assistant calling on behalf of the team about your enquiry: "${enquiry}". ` +
-      `A member of the team reviewed it and asked me to call. Is now an okay time for two quick minutes?`
+      `A member of the team reviewed it and asked me to call. Is now an okay time for two quick minutes? ` +
+      `You can interrupt me at any time, or press 9 to talk to a person.`,
+      "greet_and_ask_consent"
     );
   }
 
-  /** Handle one caller utterance. Returns the agent's next action. */
+  /**
+   * Partial transcript (caller still speaking). Classify speculatively so
+   * guardrails are pre-armed, but never speak or act on a partial.
+   */
+  notePartial(text) {
+    this.metrics.partialPrompts += 1;
+    return { type: "partial", intent: detectIntent(text), text: String(text ?? "") };
+  }
+
+  /**
+   * Caller barged in mid-sentence. Yield immediately — say nothing, let
+   * them finish — and remember how much of the agent's sentence landed.
+   */
+  handleInterrupt(utteranceUntilInterrupt = "") {
+    const heard = String(utteranceUntilInterrupt ?? "");
+    const heardFraction = this.lastAgentText
+      ? Math.min(1, heard.length / this.lastAgentText.length)
+      : 0;
+    this.interrupted = { heard, heardFraction };
+    this.metrics.interruptions += 1;
+    this.transcript.push({
+      speaker: "system",
+      text: `interrupted after hearing ~${Math.round(heardFraction * 100)}% of: ${this.lastAgentText}`,
+    });
+    if (this.ended) return { type: "ended", text: "", endCall: true, handoff: Boolean(this.handoffReason) };
+    return { type: "listen", act: "yield_to_caller", text: "", endCall: false, handoff: false, heardFraction };
+  }
+
+  /** Keypad controls: 9 = human, 0 = opt out, 1 = repeat the question. */
+  handleDtmf(digit) {
+    if (this.ended) return { type: "ended", text: "", endCall: true, handoff: Boolean(this.handoffReason) };
+    this.transcript.push({ speaker: "caller", text: `[keypad ${digit}]` });
+    switch (String(digit)) {
+      case "9": return this.#handoff("caller_requested_human", "Of course. I'll pass everything to a person on the team, and they'll call you back on this number.");
+      case "0": return this.#optOut();
+      case "1": return this.#say(`Of course. ${this.currentPrompt()}`, "repeat_question");
+      default: return this.#say("You can just speak, or press 9 to talk to a person.", "dtmf_hint");
+    }
+  }
+
+  /** Caller went quiet: one gentle check-in, then a polite close. */
+  handleSilence() {
+    if (this.ended) return { type: "ended", text: "", endCall: true, handoff: Boolean(this.handoffReason) };
+    this.silenceChecks += 1;
+    if (this.silenceChecks === 1) {
+      this.metrics.reprompts += 1;
+      return this.#say(`Are you still there? ${this.currentPrompt()}`, "silence_checkin");
+    }
+    this.ended = true;
+    this.queue.recordOutcome(this.lead.id, this.#outcome("no_response"));
+    return this.#say("I'll let you go for now — reply to our message whenever it suits you. Goodbye.", "close_no_response");
+  }
+
+  /** Handle one final caller utterance. Returns the agent's next action. */
   handleUtterance(text, { confidence = 1 } = {}) {
     if (this.ended) return { type: "ended", text: "", endCall: true, handoff: Boolean(this.handoffReason) };
     const utterance = String(text ?? "").trim();
     this.transcript.push({ speaker: "caller", text: utterance });
+    this.metrics.turns += 1;
+    this.silenceChecks = 0;
+    const wasInterrupted = this.interrupted;
+    this.interrupted = null;
 
     if (OPT_OUT.test(utterance)) return this.#optOut();
-    if (confidence < 0.45) return this.#handoff("low_confidence", "I'm sorry, I'm not confident I heard that correctly, and I don't want to guess. I'll have a person call you back with the details so far.");
-    if (HUMAN_REQUEST.test(utterance) && this.stage !== "consent") {
+
+    if (confidence < 0.45) {
+      this.lowConfidenceStrikes += 1;
+      if (this.lowConfidenceStrikes === 1) {
+        this.metrics.reprompts += 1;
+        return this.#say("Sorry, the line broke up there and I don't want to guess. Could you say that once more?", "reprompt_low_confidence");
+      }
+      return this.#handoff("low_confidence", "I'm sorry, I'm not confident I heard that correctly, and I don't want to guess. I'll have a person call you back with the details so far.");
+    }
+    this.lowConfidenceStrikes = 0;
+
+    if (HUMAN_REQUEST.test(utterance)) {
       return this.#handoff("caller_requested_human", "Of course. I'll pass everything to a person on the team, and they'll call you back on this number.");
     }
     if (PRICE_QUESTION.test(utterance)) return this.#defer("pricing");
     if (COVERAGE_QUESTION.test(utterance)) return this.#defer("coverage");
+
+    if (wasInterrupted && (utterance === "" || RESUME_CUE.test(utterance))) {
+      const missed = wasInterrupted.heardFraction < 0.6
+        ? "No rush. Quick recap: a member of the team asked me to call about your enquiry, and I only have a couple of short questions. "
+        : "Of course. ";
+      return this.#say(`${missed}${this.currentPrompt()}`, "recap_after_interrupt");
+    }
 
     switch (this.stage) {
       case "consent": return this.#consent(utterance);
@@ -145,37 +268,35 @@ export class CallSession {
     }
   }
 
-  /** Caller interrupted the agent mid-sentence: stop, acknowledge, listen. */
-  handleInterrupt(partialHeard = "") {
-    this.transcript.push({ speaker: "system", text: `interrupted${partialHeard ? `: ${partialHeard}` : ""}` });
-    if (this.ended) return { type: "ended", text: "", endCall: true, handoff: Boolean(this.handoffReason) };
-    return this.#say("Sorry — go ahead, I'm listening.");
-  }
-
   #consent(utterance) {
     if (NEGATIVE.test(utterance) && !AFFIRMATIVE.test(utterance)) {
       this.ended = true;
       this.queue.recordOutcome(this.lead.id, this.#outcome("declined_callback"));
-      return this.#say("No problem at all. I won't keep you. If you'd like, reply to our message whenever it suits you. Goodbye.");
+      return this.#say("No problem at all. I won't keep you. If you'd like, reply to our message whenever it suits you. Goodbye.", "close_declined");
     }
     if (!AFFIRMATIVE.test(utterance)) {
-      return this.#say("Just to be sure I have your permission: is it okay to continue for two minutes?");
+      return this.#say("Just to be sure I have your permission: is it okay to continue for two minutes?", "confirm_consent");
     }
     this.stage = "qualifying";
-    return this.#say(`Thank you. ${QUESTIONS[0].prompt}`);
+    return this.#say(`Thank you. ${QUESTIONS[0].prompt}`, "ask_question");
   }
 
   #qualify(utterance) {
-    if (utterance.length < 2) return this.#say("I didn't catch that — could you say it once more?");
+    if (utterance.length < 2) return this.#say("I didn't catch that — could you say it once more?", "reprompt_empty");
     const question = QUESTIONS[this.questionIndex];
     this.answers[question.key] = utterance;
     this.questionIndex += 1;
-    if (this.questionIndex < QUESTIONS.length) return this.#say(QUESTIONS[this.questionIndex].prompt);
+    if (this.questionIndex < QUESTIONS.length) return this.#say(QUESTIONS[this.questionIndex].prompt, "ask_question");
+
+    const channel = this.answers.contactPreference?.toLowerCase().includes("whatsapp") ? "whatsapp" : "phone";
+    const booked = this.#tool("book_followup", { channel, timeline: this.answers.timeline ?? "" });
+    if (booked.ok) this.booking = booked.result;
     this.ended = true;
-    const outcome = this.#outcome("qualified");
-    this.queue.recordOutcome(this.lead.id, outcome);
+    this.queue.recordOutcome(this.lead.id, this.#outcome("qualified"));
+    const when = this.booking ? ` ${this.booking.window}` : "";
     return this.#say(
-      `Thank you, ${this.lead.name}. I've recorded that and a person from the team will follow up ${this.answers.contactPreference?.toLowerCase().includes("whatsapp") ? "on WhatsApp" : "by phone"}. Goodbye for now.`
+      `Thank you, ${this.lead.name}. I've booked a person from the team to follow up ${channel === "whatsapp" ? "on WhatsApp" : "by phone"}${when}. Goodbye for now.`,
+      "close_qualified"
     );
   }
 
@@ -185,22 +306,24 @@ export class CallSession {
     if (deferTopics.includes(topic)) {
       const fact = approvedFacts.find((f) => f.topic === topic);
       const lead = fact ? `${fact.text} ` : "";
-      return this.#say(`${lead}For exact ${topic} details I won't guess — a person on the team will confirm that with you directly. Shall we finish the two quick questions so they have everything they need?`);
+      return this.#say(`${lead}For exact ${topic} details I won't guess — a person on the team will confirm that with you directly. Shall we finish the two quick questions so they have everything they need?`, "defer_to_human");
     }
-    return this.#handoff(`unapproved_topic_${topic}`, "That's one for a person on the team, so you get an exact answer. I'll pass your enquiry over now.");
+    return this.#handoff(topic === "pricing" ? "pricing" : "coverage", "That's one for a person on the team, so you get an exact answer. I'll pass your enquiry over now.");
   }
 
   #optOut() {
     this.ended = true;
     this.queue.recordOutcome(this.lead.id, this.#outcome("opted_out"));
-    return this.#say("Understood. I've removed this number from our callback list and we won't call again. Goodbye.");
+    return this.#say("Understood. I've removed this number from our callback list and we won't call again. Goodbye.", "close_opted_out");
   }
 
   #handoff(reason, message) {
     this.ended = true;
     this.handoffReason = reason;
+    const ticket = this.#tool("request_handoff", { reason, summary: this.#summary("handoff_to_human") });
+    if (ticket.ok) this.handoffTicket = ticket.result;
     this.queue.recordOutcome(this.lead.id, this.#outcome("handoff_to_human", reason));
-    return this.#say(message);
+    return this.#say(message, "handoff_to_human");
   }
 
   #outcome(status, handoffReason = null) {
@@ -209,7 +332,10 @@ export class CallSession {
       handoff: status === "handoff_to_human",
       handoffReason,
       answers: { ...this.answers },
+      booking: this.booking,
+      handoffTicket: this.handoffTicket,
       approver: this.lead.approval.approver,
+      metrics: { ...this.metrics, toolCalls: [...this.metrics.toolCalls] },
       transcript: [...this.transcript],
       summary: this.#summary(status),
     };
@@ -221,6 +347,7 @@ export class CallSession {
     if (a.need) parts.push(`Need: ${a.need}.`);
     if (a.timeline) parts.push(`Timeline: ${a.timeline}.`);
     if (a.contactPreference) parts.push(`Preferred contact: ${a.contactPreference}.`);
+    if (this.booking) parts.push(`Follow-up booked (${this.booking.reference}, ${this.booking.channel}, ${this.booking.window}).`);
     parts.push(`Callback approved by ${this.lead.approval.approver}.`);
     return parts.join(" ");
   }
