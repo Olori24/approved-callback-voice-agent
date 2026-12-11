@@ -1,0 +1,63 @@
+# Twilio configuration — steps for Bolaji (account owner only)
+
+Do not send Account SID, Auth Token, API keys or passwords in chat. Fikayo does
+not need them. Enter secrets only in Twilio Console or your hosting provider's
+secret settings.
+
+## 1. Request the hackathon promo code first
+
+- Register for the hackathon at https://twilio.devpost.com/ in your own name.
+- Follow the organiser's promo-code instructions on that page and request the
+  $25 code immediately. Fulfilment pauses 23 Dec 2026 – 4 Jan 2027; hard
+  deadline 22 Jan 2027, 12:00pm PT. First-come, first-served.
+- Apply the code in Twilio Console billing when it arrives. Conversation Relay
+  is not available on trial accounts, so the account must be upgraded with the
+  promo credit before a live call can work.
+
+## 2. Buy/assign a voice-capable phone number
+
+Twilio Console → Phone Numbers → Manage → Buy a number:
+- Capabilities: Voice (required). SMS optional.
+- Choose a number you are comfortable publishing as the demo dial-in number,
+  or keep it private and use an outbound-call trigger for judging instead.
+- Cost comes from promo credit. Do not add a payment card unless you decide to.
+
+## 3. Deploy the server (Fikayo prepares, you approve host)
+
+The app needs a public HTTPS/WSS host:
+- Start command: `npm install ws && npm start`
+- Environment: `PORT` (host-provided) and
+  `PUBLIC_WSS_URL=wss://YOUR-HOST/relay`
+- Verify: `https://YOUR-HOST/health` returns OK, and
+  `https://YOUR-HOST/twiml?leadId=lead-demo-1` returns Conversation Relay TwiML.
+
+## 4. Point the number's voice webhook at the app
+
+Twilio Console → Phone Numbers → Manage → Active numbers → your number →
+Voice Configuration:
+- "A call comes in": Webhook
+- URL: `https://YOUR-HOST/twiml?leadId=lead-demo-1`
+- HTTP method: GET
+- Save.
+
+When someone dials the number, Twilio fetches that URL, receives TwiML
+connecting the call to Conversation Relay, and Relay opens a WebSocket to
+`wss://YOUR-HOST/relay`. The agent discloses it is AI and checks consent.
+Keypad 9 is the human escape hatch.
+
+## 5. Test call
+
+- Dial the number from your phone. Expect the AI disclosure greeting.
+- Say yes, answer the three questions, interrupt once, ask the price once.
+- Confirm the outcome at `https://YOUR-HOST/audit`.
+- Record this call for the sub-3-minute Devpost demo video.
+
+## Non-secret information Fikayo needs later
+
+- The public host URL once deployed (e.g. https://your-app.example.com).
+- Whether the demo number will be public on Devpost, and if so the number.
+- Confirmation the promo code was applied (not the code itself).
+- Confirmation the test call connected and what the agent said.
+
+Never share: Auth Token, API secret, Account SID in chat, billing details,
+bank/ID/tax information. Those stay in Twilio/Devpost secure pages only.
