@@ -8,7 +8,7 @@ services:
     plan: free
     region: frankfurt # closest Render region to Nigeria
     branch: main
-    buildCommand: npm install --omit=dev
+    buildCommand: npm ci --omit=dev
     startCommand: npm start
     healthCheckPath: /health
     autoDeploy: true
@@ -33,4 +33,6 @@ services:
       - key: TWILIO_AUTH_TOKEN # enables Twilio signature validation on /twiml
         sync: false
       - key: AUDIT_TOKEN # protects /audit
+        sync: false
+      - key: DASHBOARD_TOKEN # protects dashboard /api/* (add/approve leads)
         sync: false

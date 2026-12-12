@@ -104,6 +104,7 @@ server derives it from `RENDER_EXTERNAL_URL` / `RAILWAY_PUBLIC_DOMAIN` /
 | `ALLOWED_CALLER_NUMBERS` | empty = open | Comma-separated E.164 allowlist. **Set to your number while testing; clear only for judging** |
 | `TWILIO_AUTH_TOKEN` | unset | If set, `/twiml` rejects requests without a valid `X-Twilio-Signature`. Set only in host secret settings |
 | `AUDIT_TOKEN` | unset | If set, `/audit` requires header `x-audit-token` |
+| `DASHBOARD_TOKEN` | unset | If set, dashboard `/api/*` requires header `x-dashboard-token`. **Always set in production** — unset, anyone can add/approve leads via the API. Dashboard page takes it as `?token=`; never show that URL on camera |
 | `DEMO_REARM` | `true` | Re-approves the synthetic demo lead between calls so judges can dial repeatedly. Demo only — never for real leads/opt-outs |
 
 ## Anti-fraud / spend guards
@@ -155,7 +156,7 @@ price in Console before buying — prices vary by country/type.
 ## Verification
 
 ```bash
-npm test                                             # 25 tests
+npm test                                             # 45 tests
 node scripts/verify-deployment.mjs http://localhost:8080        # local
 node scripts/verify-deployment.mjs https://YOUR-APP.onrender.com # deployed
 ```
@@ -175,8 +176,8 @@ refused — run it before setting the allowlist, or temporarily clear it.
    hard deadline 22 Jan 2027 12:00pm PT, first-come first-served).
 2. *Bolaji:* Create a free Render account (GitHub signup, no card). Connect
    this repo (public, MIT) → New → Blueprint → `render.yaml` is picked up.
-   Set `ALLOWED_CALLER_NUMBERS` to your own number and choose an
-   `AUDIT_TOKEN` in the dashboard. Deploy.
+   Set `ALLOWED_CALLER_NUMBERS` to your own number and choose distinct
+   `AUDIT_TOKEN` and `DASHBOARD_TOKEN` values in the dashboard. Deploy.
 3. Verify: `node scripts/verify-deployment.mjs https://YOUR-APP.onrender.com`
    — all PASS. Set up the free 10-minute `/health` keep-alive ping.
    (Optional backup: deploy the same repo to Railway free; verify it too.)
@@ -219,6 +220,14 @@ refused — run it before setting the allowlist, or temporarily clear it.
 11. After judging ends 16 Feb 2027: set `CALLS_ENABLED=false`, stop the
     keep-alive ping, and release the Twilio number if you don't want the
     monthly rental to continue eating remaining credit.
+
+## Runbooks
+
+- Minute-by-minute from credit email to submitted entry:
+  [CREDIT-ARRIVAL-CHECKLIST.md](CREDIT-ARRIVAL-CHECKLIST.md)
+- Final demo recording script (exact caller lines, timed cut, YouTube
+  title/description): [DEMO-RECORDING-SCRIPT.md](DEMO-RECORDING-SCRIPT.md)
+- Paste-ready Devpost fields: [DEVPOST-FIELDS.md](DEVPOST-FIELDS.md)
 
 ## Honest limitations
 

@@ -30,7 +30,9 @@ Primary host: Render Free (`render.yaml`), no card; Railway Free as backup.
 The app needs a public HTTPS/WSS host:
 - Start command: `npm start` (build: `npm install --omit=dev`)
 - Environment: `PORT` is host-provided; `PUBLIC_WSS_URL` is auto-derived
-  on Render/Railway/Fly. Guard vars: see `.env.example`.
+  on Render/Railway/Fly. Guard vars: see `.env.example`. Always set `DASHBOARD_TOKEN`
+  and `AUDIT_TOKEN` (distinct values) plus `ALLOWED_CALLER_NUMBERS`
+  while testing — an unset dashboard token leaves lead approval open.
 - Verify: `https://YOUR-HOST/health` returns OK, and
   `https://YOUR-HOST/twiml?leadId=lead-demo-1` returns Conversation Relay TwiML.
 
@@ -52,7 +54,8 @@ Keypad 9 is the human escape hatch.
 
 - Dial the number from your phone. Expect the AI disclosure greeting.
 - Say yes, answer the three questions, interrupt once, ask the price once.
-- Confirm the outcome at `https://YOUR-HOST/audit`.
+- Confirm the outcome on the dashboard and at `https://YOUR-HOST/audit`
+  (send header `x-audit-token` if `AUDIT_TOKEN` is set).
 - Record this call for the sub-3-minute Devpost demo video.
 
 ## Non-secret information Fikayo needs later
