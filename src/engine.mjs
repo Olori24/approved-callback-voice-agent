@@ -1,11 +1,11 @@
-// Approved Callback — core engine (transport-agnostic, zero dependencies).
+// Approved Callback, core engine (transport-agnostic, zero dependencies).
 //
 // Design rule that defines the product: the agent NEVER dials on its own.
 // A human approves each callback and sets its boundaries (approved facts,
 // topics that must be deferred to a person). During the call the agent
 // discloses it is AI, checks consent, qualifies the lead, refuses to invent
 // prices/promises/coverage, and hands off when consent or confidence fails.
-// Every step — including every tool call, allowed or refused — is written
+// Every step, including every tool call, allowed or refused, is written
 // to an audit trail.
 //
 // Real-time behaviour lives here too, so it is testable without a phone:
@@ -118,7 +118,7 @@ export class CallbackQueue {
 
 const QUESTIONS = [
   { key: "need", prompt: "So I can pass the right details to the team: what do you need help with most right now?" },
-  { key: "timeline", prompt: "And when are you hoping to get this sorted — this week, this month, or just exploring?" },
+  { key: "timeline", prompt: "And when are you hoping to get this sorted, this week, this month, or just exploring?" },
   { key: "contactPreference", prompt: "Last one: should a person call you back on this number, or is WhatsApp better?" },
 ];
 
@@ -183,8 +183,8 @@ export class CallSession {
   }
 
   /**
-   * Caller barged in mid-sentence. Yield immediately — say nothing, let
-   * them finish — and remember how much of the agent's sentence landed.
+   * Caller barged in mid-sentence. Yield immediately, say nothing, let
+   * them finish, and remember how much of the agent's sentence landed.
    */
   handleInterrupt(utteranceUntilInterrupt = "") {
     const heard = String(utteranceUntilInterrupt ?? "");
@@ -223,7 +223,7 @@ export class CallSession {
     }
     this.ended = true;
     this.queue.recordOutcome(this.lead.id, this.#outcome("no_response"));
-    return this.#say("I'll let you go for now — reply to our message whenever it suits you. Goodbye.", "close_no_response");
+    return this.#say("I'll let you go for now, reply to our message whenever it suits you. Goodbye.", "close_no_response");
   }
 
   /** Handle one final caller utterance. Returns the agent's next action. */
@@ -282,7 +282,7 @@ export class CallSession {
   }
 
   #qualify(utterance) {
-    if (utterance.length < 2) return this.#say("I didn't catch that — could you say it once more?", "reprompt_empty");
+    if (utterance.length < 2) return this.#say("I didn't catch that, could you say it once more?", "reprompt_empty");
     const question = QUESTIONS[this.questionIndex];
     this.answers[question.key] = utterance;
     this.questionIndex += 1;
@@ -306,7 +306,7 @@ export class CallSession {
     if (deferTopics.includes(topic)) {
       const fact = approvedFacts.find((f) => f.topic === topic);
       const lead = fact ? `${fact.text} ` : "";
-      return this.#say(`${lead}For exact ${topic} details I won't guess — a person on the team will confirm that with you directly. Shall we finish the two quick questions so they have everything they need?`, "defer_to_human");
+      return this.#say(`${lead}For exact ${topic} details I won't guess, a person on the team will confirm that with you directly. Shall we finish the two quick questions so they have everything they need?`, "defer_to_human");
     }
     return this.#handoff(topic === "pricing" ? "pricing" : "coverage", "That's one for a person on the team, so you get an exact answer. I'll pass your enquiry over now.");
   }
@@ -343,7 +343,7 @@ export class CallSession {
 
   #summary(status) {
     const a = this.answers;
-    const parts = [`${this.lead.name} — ${status.replaceAll("_", " ")}.`];
+    const parts = [`${this.lead.name}: ${status.replaceAll("_", " ")}.`];
     if (a.need) parts.push(`Need: ${a.need}.`);
     if (a.timeline) parts.push(`Timeline: ${a.timeline}.`);
     if (a.contactPreference) parts.push(`Preferred contact: ${a.contactPreference}.`);

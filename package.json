@@ -13,8 +13,9 @@
     "start": "node src/server.mjs",
     "test": "node --test",
     "verify": "node scripts/verify-deployment.mjs",
-    "bench": "node src/bench.mjs"
+    "bench": "node src/bench.mjs",
+    "preflight": "node scripts/preflight.mjs"
   },
   "type": "module",
-  "version": "0.2.0"
+  "version": "0.3.0"
 }

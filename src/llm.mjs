@@ -1,4 +1,4 @@
-// Optional LLM dialogue layer — streamed, fenced, and never in charge.
+// Optional LLM dialogue layer, streamed, fenced, and never in charge.
 //
 // Architecture rule: the deterministic engine decides WHAT the agent does
 // (consent, qualification, deferral, handoff, opt-out). When an LLM is
@@ -8,18 +8,18 @@
 // spoken: a sentence containing a price, a coverage claim or a guarantee
 // that is not verbatim in the human-approved facts is blocked and replaced
 // with a deferral. If the model is slow, errors, or is not configured at
-// all, the engine's deterministic wording is spoken instead — the call
+// all, the engine's deterministic wording is spoken instead, the call
 // never waits on, or breaks because of, the model.
 //
 // Zero dependencies: any OpenAI-compatible chat-completions endpoint works
 // over the built-in fetch. No key is required to run or test this repo.
 import { TOOL_SCHEMAS } from "./tools.mjs";
 
-/** Build the system prompt from the human approval — boundaries first. */
+/** Build the system prompt from the human approval, boundaries first. */
 export function buildSystemPrompt({ lead, approval }) {
   const facts = approval.approvedFacts.length
     ? approval.approvedFacts.map((f) => `- (${f.topic}) ${f.text}`).join("\n")
-    : "- (none — state no product facts at all)";
+    : "- (none, state no product facts at all)";
   return [
     "You are the voice of Approved Callback, an AI assistant calling on behalf of a service team.",
     "A named human approved this callback and set your boundaries. You may not exceed them.",
@@ -40,7 +40,7 @@ const PROMISE = /\b(guarantee[ds]?|you are covered|fully covered|we promise|appr
 /**
  * Boundary firewall between the model and the caller's ear.
  * A sentence is speakable only if it carries no money figure and no
- * promise/coverage claim — unless that exact text is a human-approved fact.
+ * promise/coverage claim, unless that exact text is a human-approved fact.
  */
 export function screenSentence(sentence, approvedFacts = []) {
   const text = String(sentence).trim();
@@ -55,7 +55,7 @@ export function screenSentence(sentence, approvedFacts = []) {
 }
 
 export const FIREWALL_DEFERRAL =
-  "For exact details I won't guess — a person on the team will confirm that with you directly.";
+  "For exact details I won't guess, a person on the team will confirm that with you directly.";
 
 /** Split a token stream into sentences as soon as each one completes. */
 export async function* streamSentences(tokens) {
@@ -102,7 +102,7 @@ export class StreamingLlm {
     this.timeoutMs = timeoutMs;
   }
 
-  /** Returns null when no LLM is configured — deterministic mode. */
+  /** Returns null when no LLM is configured, deterministic mode. */
   static fromEnv(env = process.env) {
     if (!env.LLM_API_KEY || !env.LLM_MODEL) return null;
     return new StreamingLlm({

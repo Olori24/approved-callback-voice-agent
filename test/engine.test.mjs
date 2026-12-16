@@ -54,7 +54,7 @@ test("full qualification writes structured CRM outcome and summary", () => {
   const outcome = queue.leads.get("l1").outcome;
   assert.equal(outcome.status, "qualified");
   assert.equal(outcome.answers.timeline, "This week.");
-  assert.match(outcome.summary, /Adaeze — qualified/);
+  assert.match(outcome.summary, /Adaeze: qualified/);
   assert.match(outcome.summary, /approved by operator/);
   assert.equal(outcome.booking.channel, "whatsapp");
   assert.match(outcome.booking.reference, /^ACB-/);

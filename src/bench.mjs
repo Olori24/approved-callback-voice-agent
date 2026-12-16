@@ -1,4 +1,4 @@
-// Local latency benchmark — engine + chunking only, no network, no Twilio.
+// Local latency benchmark, engine + chunking only, no network, no Twilio.
 // Run: npm run bench
 // This measures the part we control: final transcript in → first speakable
 // chunk out. Twilio STT/TTS and network time sit on top of this in a live
@@ -8,7 +8,7 @@ import { RelayBridge, summarizeLatency } from "./twilio.mjs";
 
 const TURNS = [
   "Yes, go ahead.",
-  "Wait — how much will the premium cost?",
+  "Wait, how much will the premium cost?",
   "I need to renew my motor insurance before it expires.",
   "This week, it expires on Friday.",
   "WhatsApp is better.",
@@ -32,7 +32,7 @@ async function runOnce() {
 const all = [];
 for (let i = 0; i < 200; i += 1) all.push(...(await runOnce()));
 const summary = summarizeLatency(all);
-console.log(`Approved Callback — local turn latency (transcript → first TTS chunk)`);
+console.log(`Approved Callback, local turn latency (transcript → first TTS chunk)`);
 console.log(`turns measured : ${summary.turns}`);
 console.log(`p50            : ${summary.p50Ms} ms`);
 console.log(`p95            : ${summary.p95Ms} ms`);

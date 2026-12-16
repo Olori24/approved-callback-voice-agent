@@ -1,4 +1,4 @@
-# Twilio configuration — steps for Bolaji (account owner only)
+# Twilio configuration: steps for Bolaji (account owner only)
 
 Do not send Account SID, Auth Token, API keys or passwords in chat. Fikayo does
 not need them. Enter secrets only in Twilio Console or your hosting provider's
@@ -8,7 +8,7 @@ secret settings.
 
 - Register for the hackathon at https://twilio.devpost.com/ in your own name.
 - Follow the organiser's promo-code instructions on that page and request the
-  $25 code immediately. Fulfilment pauses 23 Dec 2026 – 4 Jan 2027; hard
+  $25 code immediately. Fulfilment pauses 23 Dec 2026-4 Jan 2027; hard
   deadline 22 Jan 2027, 12:00pm PT. First-come, first-served.
 - Apply the code in Twilio Console billing when it arrives. Conversation Relay
   is not available on trial accounts, so the account must be upgraded with the
@@ -32,9 +32,12 @@ The app needs a public HTTPS/WSS host:
 - Environment: `PORT` is host-provided; `PUBLIC_WSS_URL` is auto-derived
   on Render/Railway/Fly. Guard vars: see `.env.example`. Always set `DASHBOARD_TOKEN`
   and `AUDIT_TOKEN` (distinct values) plus `ALLOWED_CALLER_NUMBERS`
-  while testing — an unset dashboard token leaves lead approval open.
-- Verify: `https://YOUR-HOST/health` returns OK, and
-  `https://YOUR-HOST/twiml?leadId=lead-demo-1` returns Conversation Relay TwiML.
+  while testing, an unset dashboard token leaves lead approval open.
+- Verify: `https://YOUR-HOST/health` returns OK, then run
+  `node scripts/verify-deployment.mjs https://YOUR-HOST` (it POSTs to
+  `/twiml` like Twilio does; opening `/twiml` in a browser returns 405
+  by design, the webhook is POST only). Run `npm run preflight` locally
+  first for the file, secret-shape and env checks.
 
 ## 4. Point the number's voice webhook at the app
 

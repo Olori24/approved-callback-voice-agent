@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import {
-  DailyCap, RateLimiter, boolEnv, evaluateCall, parseAllowlist,
+  DailyCap, RateLimiter, boolEnv, evaluateCall, intEnv, parseAllowlist,
   refusalTwiml, tokenMatches, validateTwilioSignature,
 } from "../src/guards.mjs";
 
@@ -95,4 +95,30 @@ test("audit token comparison", () => {
   assert.equal(tokenMatches("s3cret", "wrong"), false);
   assert.equal(tokenMatches("s3cret", undefined), false);
   assert.equal(tokenMatches(null, "s3cret"), false);
+});
+
+test("boolEnv fails closed on unrecognised values (kill-switch typo)", () => {
+  assert.equal(boolEnv("flase", true), false);
+  assert.equal(boolEnv("enabled", true), false);
+  assert.equal(boolEnv("yes", false), true);
+  assert.equal(boolEnv("0", true), false);
+  assert.equal(boolEnv("", true), true);
+});
+
+test("intEnv clamps to the spend ceiling and falls back when invalid", () => {
+  assert.equal(intEnv("1500", 15, { max: 50 }), 50);
+  assert.equal(intEnv("20", 15, { max: 50 }), 20);
+  assert.equal(intEnv("abc", 15, { max: 50 }), 15);
+  assert.equal(intEnv("0", 15, { max: 50 }), 15);
+  assert.equal(intEnv(undefined, 180, { max: 300 }), 180);
+});
+
+test("rate limiter prunes aged-out keys instead of growing forever", () => {
+  let t = 0;
+  const rl = new RateLimiter({ limit: 5, windowMs: 1000, now: () => t, maxKeys: 3 });
+  for (const ip of ["10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.4"]) rl.allow(ip);
+  assert.equal(rl.hits.size, 4);
+  t = 5000; // every stored hit has aged out
+  rl.allow("10.0.0.9");
+  assert.equal(rl.hits.size, 1);
 });

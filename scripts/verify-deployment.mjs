@@ -29,8 +29,8 @@ const fail = (msg) => { failures += 1; console.log(`FAIL  ${msg}`); };
     const body = await res.json().catch(() => ({}));
     if (res.ok && body.ok) pass(`/health 200 in ${ms}ms (callsEnabled=${body.callsEnabled}, callsRemainingToday=${body.callsRemainingToday})`);
     else fail(`/health returned ${res.status}: ${JSON.stringify(body)}`);
-    if (ms > 15_000) console.log(`WARN  cold start ${ms}ms exceeds Twilio's ~15s voice-webhook budget — keep-alive ping is not working`);
-    else if (ms > 3_000) console.log(`WARN  slow response ${ms}ms — possible cold start`);
+    if (ms > 15_000) console.log(`WARN  cold start ${ms}ms exceeds Twilio's ~15s voice-webhook budget, keep-alive ping is not working`);
+    else if (ms > 3_000) console.log(`WARN  slow response ${ms}ms, possible cold start`);
   } catch (err) {
     fail(`/health unreachable: ${err.message}`);
   }
@@ -38,6 +38,7 @@ const fail = (msg) => { failures += 1; console.log(`FAIL  ${msg}`); };
 
 // 2. TwiML must connect the call to Conversation Relay over wss://.
 let wssUrl = null;
+let relayToken = null;
 {
   try {
     const res = await fetch(`${base}/twiml?leadId=lead-demo-1`, {
@@ -48,8 +49,9 @@ let wssUrl = null;
     });
     const twiml = await res.text();
     wssUrl = twiml.match(/<ConversationRelay url="([^"]+)"/)?.[1] ?? null;
+    relayToken = twiml.match(/<Parameter name="relayToken" value="([^"]+)"/)?.[1] ?? null;
     if (res.ok && wssUrl?.startsWith("wss://")) pass(`/twiml returns ConversationRelay TwiML (wss: ${wssUrl})`);
-    else if (twiml.includes("<Say>")) fail("/twiml refused the call (kill switch, allowlist, or cap) — check env vars");
+    else if (twiml.includes("<Say>")) fail("/twiml refused the call (kill switch, allowlist, or cap), check env vars");
     else fail(`/twiml unexpected response ${res.status}: ${twiml.slice(0, 200)}`);
   } catch (err) {
     fail(`/twiml unreachable: ${err.message}`);
@@ -59,7 +61,7 @@ let wssUrl = null;
 // 3. Real WebSocket session against /relay, speaking the Relay protocol.
 if (!skipWs && wssUrl) {
   if (typeof WebSocket === "undefined") {
-    fail("global WebSocket unavailable — use Node >= 22 for the WSS check, or pass --skip-ws");
+    fail("global WebSocket unavailable, use Node >= 22 for the WSS check, or pass --skip-ws");
   } else {
     const relayUrl = base.replace(/^http/, "ws") + "/relay";
     const messages = [];
@@ -88,7 +90,7 @@ if (!skipWs && wssUrl) {
       });
       pass(`WSS connected to ${relayUrl}`);
 
-      socket.send(JSON.stringify({ type: "setup", customParameters: { leadId: "lead-demo-1" } }));
+      socket.send(JSON.stringify({ type: "setup", customParameters: { leadId: "lead-demo-1", ...(relayToken ? { relayToken } : {}) } }));
       const greeting = await nextMessage();
       if (greeting.type === "text" && /AI assistant/.test(greeting.token)) pass(`greeting discloses AI: "${greeting.token.slice(0, 80)}…"`);
       else fail(`unexpected greeting: ${JSON.stringify(greeting)}`);

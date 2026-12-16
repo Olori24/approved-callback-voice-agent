@@ -1,4 +1,4 @@
-// Local end-to-end simulation — no Twilio account, no phone call, no cost.
+// Local end-to-end simulation, no Twilio account, no phone call, no cost.
 // Run: npm run demo
 // Shows: approval gate, AI disclosure + consent, barge-in with recap,
 // pricing guardrail, qualification, book_followup tool call, CRM outcome,
@@ -25,9 +25,9 @@ const bridge = new RelayBridge(queue, (payload) => sent.push(JSON.parse(payload)
 const say = (label, action) => { if (action?.text) console.log(`${label}: ${action.text}`); };
 
 say("AGENT ", await bridge.handleMessage(JSON.stringify({ type: "setup", customParameters: { leadId: "lead-1" } })));
-console.log("CALLER: [interrupts mid-greeting] wait—");
+console.log("CALLER: [interrupts mid-greeting] wait-");
 const yielded = await bridge.handleMessage(JSON.stringify({ type: "interrupt", utteranceUntilInterrupt: "Hello Adaeze, this is an AI" }));
-console.log(`AGENT : [yields instantly, heard ~${Math.round(yielded.heardFraction * 100)}% — does not talk over the caller]`);
+console.log(`AGENT : [yields instantly, heard ~${Math.round(yielded.heardFraction * 100)}%, does not talk over the caller]`);
 console.log("CALLER: wait");
 say("AGENT ", await bridge.handleMessage(JSON.stringify({ type: "prompt", voicePrompt: "wait", last: true })));
 for (const line of [

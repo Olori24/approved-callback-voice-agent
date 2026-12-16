@@ -3,16 +3,29 @@
 // in server.mjs (see docs/DEPLOYMENT.md and .env.example).
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-/** Parse a positive integer env var, falling back when unset/invalid. */
-export function intEnv(value, fallback) {
+/**
+ * Parse a positive integer env var, falling back when unset/invalid and
+ * clamping to `max` when given. The clamp is a spend guard: a typo such as
+ * MAX_CALLS_PER_DAY=1500 must not silently remove the daily ceiling.
+ */
+export function intEnv(value, fallback, { max = Infinity } = {}) {
   const n = Number.parseInt(value ?? "", 10);
-  return Number.isFinite(n) && n > 0 ? n : fallback;
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  return Math.min(n, max);
 }
 
-/** "false"/"0"/"no"/"off" (any case) disable; anything else enables. */
+/**
+ * Strict boolean env parsing, fail closed. Recognised true values:
+ * true/1/yes/on. Recognised false values: false/0/no/off. An unrecognised
+ * non-empty value (for example a typo in the kill switch) returns false,
+ * never true, so a mis-typed CALLS_ENABLED cannot leave calls open.
+ */
 export function boolEnv(value, fallback = true) {
   if (value === undefined || value === "") return fallback;
-  return !/^(false|0|no|off)$/i.test(String(value).trim());
+  const v = String(value).trim().toLowerCase();
+  if (/^(true|1|yes|on)$/.test(v)) return true;
+  if (/^(false|0|no|off)$/.test(v)) return false;
+  return false;
 }
 
 /** Comma-separated E.164 allowlist. Empty = open to any caller. */
@@ -25,16 +38,27 @@ export function parseAllowlist(value) {
  * `now` is injectable for tests.
  */
 export class RateLimiter {
-  constructor({ limit, windowMs, now = () => Date.now() }) {
+  constructor({ limit, windowMs, now = () => Date.now(), maxKeys = 1000 }) {
     this.limit = limit;
     this.windowMs = windowMs;
     this.now = now;
+    this.maxKeys = maxKeys;
     this.hits = new Map();
+  }
+
+  /** Drop keys whose hits have all aged out, so the map cannot grow forever. */
+  #prune(t) {
+    for (const [key, stamps] of this.hits) {
+      const recent = stamps.filter((ts) => t - ts < this.windowMs);
+      if (recent.length === 0) this.hits.delete(key);
+      else this.hits.set(key, recent);
+    }
   }
 
   /** Returns true if this hit is allowed (and records it). */
   allow(key) {
     const t = this.now();
+    if (this.hits.size > this.maxKeys) this.#prune(t);
     const recent = (this.hits.get(key) ?? []).filter((ts) => t - ts < this.windowMs);
     if (recent.length >= this.limit) {
       this.hits.set(key, recent);

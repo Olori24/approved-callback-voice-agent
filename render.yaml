@@ -1,4 +1,4 @@
-# Render Blueprint — primary host (Free plan, no card; see docs/DEPLOYMENT.md)
+# Render Blueprint: primary host (Free plan, no card; see docs/DEPLOYMENT.md)
 # Deploy: Render Dashboard -> New -> Blueprint -> connect this repo.
 # PUBLIC_WSS_URL is derived automatically from RENDER_EXTERNAL_URL.
 services:
@@ -27,7 +27,7 @@ services:
         value: "10"
       - key: DEMO_REARM
         value: "true"
-      # Set these in the Render dashboard only — never commit real values:
+      # Set these in the Render dashboard only: never commit real values:
       - key: ALLOWED_CALLER_NUMBERS # e.g. +2348... (empty = open; use during testing)
         sync: false
       - key: TWILIO_AUTH_TOKEN # enables Twilio signature validation on /twiml

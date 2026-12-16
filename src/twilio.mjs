@@ -8,13 +8,14 @@
 // Latency design (the part judges can hear):
 //   - Replies are streamed to TTS in sentence/clause chunks with last=false,
 //     so Twilio starts speaking the first chunk while later chunks are still
-//     being produced — never one blocking blob at the end of generation.
+//     being produced, never one blocking blob at the end of generation.
 //   - With an LLM configured, sentences are forwarded as soon as each one
 //     completes (and passes the boundary firewall), not after the full reply.
 //   - Partial transcripts pre-arm guardrail intent without speaking.
 //   - Barge-in aborts in-flight generation and yields the floor instantly.
 //   - Every turn records prompt→first-token latency; see summarizeLatency().
 import { buildSystemPrompt, screenSentence, streamSentences, FIREWALL_DEFERRAL } from "./llm.mjs";
+import { tokenMatches } from "./guards.mjs";
 
 export function escapeXml(value) {
   return String(value)
@@ -32,6 +33,7 @@ export function escapeXml(value) {
 export function conversationRelayTwiml({
   websocketUrl,
   leadId,
+  relayToken = null,
   voice = "en-NG-Neural2-A",
   language = "en-NG",
   hints = "WhatsApp,premium,renewal,callback,insurance,quote,coverage",
@@ -44,6 +46,10 @@ export function conversationRelayTwiml({
     `    <ConversationRelay url="${escapeXml(websocketUrl)}" voice="${escapeXml(voice)}" language="${escapeXml(language)}"` +
       ` interruptible="true" dtmfDetection="true" partialPrompts="true" hints="${escapeXml(hints)}">`,
     `      <Parameter name="leadId" value="${escapeXml(leadId)}" />`,
+    // Single-use session token issued by /twiml after every spend guard
+    // passed. The bridge refuses setup without it, so opening the public
+    // wss:// URL directly cannot bypass the allowlist, caps or rate limit.
+    ...(relayToken ? [`      <Parameter name="relayToken" value="${escapeXml(relayToken)}" />`] : []),
     "    </ConversationRelay>",
     "  </Connect>",
     "</Response>",
@@ -61,7 +67,7 @@ export function chunkForSpeech(text, maxChunk = 150) {
   for (const sentence of sentences) {
     let rest = sentence.trim();
     while (rest.length > maxChunk) {
-      const cut = Math.max(rest.lastIndexOf(", ", maxChunk), rest.lastIndexOf(" — ", maxChunk), rest.lastIndexOf(" ", maxChunk));
+      const cut = Math.max(rest.lastIndexOf(", ", maxChunk), rest.lastIndexOf(" ", maxChunk));
       if (cut <= 0) break;
       chunks.push(rest.slice(0, cut + 1).trim());
       rest = rest.slice(cut + 1).trim();
@@ -83,10 +89,11 @@ export function summarizeLatency(turns) {
  * Bridges one Conversation Relay WebSocket to a CallSession.
  * `send` is injected so this is unit-testable without a network.
  * Options: llm (StreamingLlm|null), nowMs, silenceMs, scheduler
- * ({set, clear} — injectable for tests; defaults to setTimeout).
+ * ({set, clear}, injectable for tests; defaults to setTimeout).
  */
 export class RelayBridge {
-  constructor(queue, send, { llm = null, nowMs = () => performance.now(), silenceMs = 12000, scheduler } = {}) {
+  constructor(queue, send, { llm = null, nowMs = () => performance.now(), silenceMs = 12000, scheduler, validateRelayToken = null } = {}) {
+    this.validateRelayToken = validateRelayToken;
     this.queue = queue;
     this.send = send;
     this.llm = llm;
@@ -174,7 +181,7 @@ export class RelayBridge {
         for await (const event of stream) {
           if (event.type === "token") yield event.text;
           // Tool calls from the model are executed only through the same
-          // fenced registry the engine uses — never directly.
+          // fenced registry the engine uses, never directly.
           if (event.type === "tool_calls") {
             for (const call of event.calls) {
               this.queue.tools.execute(call.name, call.arguments, { lead, approval: lead.approval });
@@ -219,6 +226,10 @@ export class RelayBridge {
 
     switch (message.type) {
       case "setup": {
+        if (this.validateRelayToken && !this.validateRelayToken(message.customParameters?.relayToken)) {
+          this.send(JSON.stringify({ type: "end" }));
+          return { type: "refused", reason: "invalid_relay_token" };
+        }
         const leadId = message.customParameters?.leadId;
         try {
           this.session = this.queue.startCall(leadId);

@@ -1,4 +1,4 @@
-# Approved Callback — Node HTTP + WebSocket server (Twilio Conversation Relay)
+# Approved Callback: Node HTTP + WebSocket server (Twilio Conversation Relay)
 FROM node:22-alpine
 WORKDIR /app
 ENV NODE_ENV=production

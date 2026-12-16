@@ -1,12 +1,12 @@
-# Architecture — Approved Callback
+# Architecture: Approved Callback
 
 **The AI does the calling. A human stays in charge.**
 
 Most voice agents are a prompt with a phone number: the model decides what
 to say, what to promise and when to dial. Approved Callback inverts that.
-A deterministic policy engine owns every decision that carries risk —
+A deterministic policy engine owns every decision that carries risk -
 whether a call may happen at all, consent, opt-out, price/coverage
-deferral, handoff — and the AI model, when configured, only chooses the
+deferral, handoff, and the AI model, when configured, only chooses the
 *wording* of the engine's intended act, streamed through a boundary
 firewall built from the human's approval. The model can make the call
 sound better. It cannot make the call do something unapproved.
@@ -49,7 +49,7 @@ flowchart LR
 
 Before any dial, a named human approves three things, stored on the lead:
 
-1. **That this callback may happen** — the engine refuses `startCall` for
+1. **That this callback may happen**: the engine refuses `startCall` for
    any lead not in `approved` state, and the Relay bridge enforces the same
    refusal on the wire (unapproved setup → immediate `end`, nothing spoken).
 2. **The only product facts the agent may state** (`approvedFacts`).
@@ -68,12 +68,12 @@ serves the deterministic engine today and a model tomorrow:
 
 | Tool | What it does | The fence |
 |---|---|---|
-| `crm_lookup` | Reads the CRM record for this call | Only the approved lead — cross-lead reads are refused, even if the model asks |
+| `crm_lookup` | Reads the CRM record for this call | Only the approved lead, cross-lead reads are refused, even if the model asks |
 | `book_followup` | Books a human follow-up window + reference code | Books a callback only; cannot quote, confirm coverage or promise anything |
 | `request_handoff` | Creates a structured human ticket | Hands over with context; never resolves the question itself |
 
 Unknown tools, unknown arguments and out-of-enum values are rejected before
-execution. Every attempt — allowed or refused — lands in the audit trail.
+execution. Every attempt, allowed or refused, lands in the audit trail.
 
 ## Real-time behaviour
 
@@ -83,20 +83,20 @@ execution. Every attempt — allowed or refused — lands in the audit trail.
   moment it completes *and* clears the firewall.
 - **Barge-in.** TwiML sets `interruptible="true"`. On an `interrupt`
   message the bridge aborts in-flight LLM generation and the engine yields
-  the floor instantly — it never talks over the caller. The engine records
+  the floor instantly, it never talks over the caller. The engine records
   how much of its sentence was heard (`utteranceUntilInterrupt`); if the
   caller only meant "wait", the next turn recaps what they missed and
   re-asks the current question instead of restarting the call.
 - **Partial transcripts.** `partialPrompts="true"` delivers
   `prompt` messages with `last=false` while the caller is still speaking.
   The engine classifies intent speculatively (opt-out / human / pricing /
-  coverage) to pre-arm guardrails, but never speaks or acts on a partial —
+  coverage) to pre-arm guardrails, but never speaks or acts on a partial -
   recognition revises itself, and acting early is how agents mishear.
 - **DTMF.** `dtmfDetection="true"`: **9** = talk to a person (any stage,
   including consent), **0** = opt out and suppress, **1** = repeat the
   question. Announced in the greeting.
 - **Confidence & silence.** Low-confidence speech gets one honest reprompt
-  ("the line broke up… say that once more?") before handoff — no guessing,
+  ("the line broke up… say that once more?") before handoff, no guessing,
   no instant ejection. Silence gets one gentle check-in, then a polite
   close recorded as `no_response`. No dead air.
 - **Speech hints.** TwiML `hints` bias recognition toward the vocabulary
@@ -104,7 +104,7 @@ execution. Every attempt — allowed or refused — lands in the audit trail.
 
 ## Latency budget
 
-The part we control — final transcript in → first speakable chunk out — is
+The part we control, final transcript in → first speakable chunk out, is
 measured, not asserted:
 
 - `npm run bench` (1,200 simulated turns, local): **p50 0.003 ms,
@@ -130,12 +130,18 @@ wording, same guardrails. No key is needed to run, test or demo this repo.
 ## Design choices worth judging
 
 - **Consent before content.** AI disclosure, why we're calling, permission
-  check — in the first breath, with the human escape hatch announced.
+  check, in the first breath, with the human escape hatch announced.
 - **Honesty as a feature.** "For exact pricing details I won't guess" is
   the product working as designed, not a limitation.
 - **Structured outcomes, not transcripts-in-a-drawer.** Every call writes
-  status, answers, booking/ticket reference, approver, metrics and summary
-  — the CRM update a service SME actually needs.
+  status, answers, booking/ticket reference, approver, metrics and
+  summary: the CRM update a service SME actually needs.
+- **Guarded socket, not just a guarded webhook.** The POST-only `/twiml`
+  webhook runs the kill switch, allowlist, rate limit and daily spend cap,
+  then embeds a single-use relay token (120s expiry) in the TwiML. The
+  WebSocket bridge refuses setup without it, so the public `wss://` URL
+  cannot be opened directly to bypass the guards. Env caps are clamped to
+  hard ceilings and the kill switch fails closed on unrecognised values.
 - **Privacy by default.** Dashboard API masks phone numbers; opt-outs
   suppress permanently; demo data is synthetic.
 
@@ -143,7 +149,7 @@ wording, same guardrails. No key is needed to run, test or demo this repo.
 
 Engine, Relay bridge, tools, dashboard and LLM adapter are implemented and
 unit-tested locally (see README for the count). A live Twilio call has not
-yet been placed — that needs the entrant's upgraded Twilio account (promo
+yet been placed, that needs the entrant's upgraded Twilio account (promo
 credit), a number and a public host; see `docs/DEPLOYMENT.md` and
 `docs/TWILIO-CONFIGURATION.md`. The LLM path is tested against a mock
 streaming endpoint, not a paid model. Development was AI-assisted under

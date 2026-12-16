@@ -213,7 +213,7 @@ test("dashboard masks phones and never exposes the raw number", () => {
   assert.doesNotMatch(JSON.stringify(pub), /8000000000/);
 });
 
-test("dashboard API: add, approve, metrics — with token guard", async () => {
+test("dashboard API: add, approve, metrics, with token guard", async () => {
   const queue = new CallbackQueue();
   const call = async (method, url, body, headers = {}) => {
     const req = { method, url, headers, [Symbol.asyncIterator]: async function* () { if (body) yield Buffer.from(JSON.stringify(body)); } };
@@ -232,4 +232,26 @@ test("dashboard API: add, approve, metrics — with token guard", async () => {
   const metrics = await call("GET", "/api/metrics", null, auth);
   assert.equal(metrics.body.latency.turns, 0);
   assert.equal((await call("GET", "/twiml")).handled, false);
+});
+
+// ---------- relay session token binding ----------
+test("TwiML carries the single-use relay token when issued", () => {
+  const twiml = conversationRelayTwiml({ websocketUrl: "wss://example.test/relay", leadId: "l1", relayToken: "tok-abc_123" });
+  assert.match(twiml, /<Parameter name="relayToken" value="tok-abc_123" \/>/);
+  const bare = conversationRelayTwiml({ websocketUrl: "wss://example.test/relay", leadId: "l1" });
+  assert.doesNotMatch(bare, /relayToken/);
+});
+
+test("bridge refuses setup without a valid relay token, accepts with one", async () => {
+  const sent = [];
+  const bridge = new RelayBridge(approvedQueue(), (p) => sent.push(JSON.parse(p)), {
+    validateRelayToken: (token) => token === "the-issued-token",
+  });
+  const refused = await bridge.handleMessage(msg({ type: "setup", customParameters: { leadId: "l1" } }));
+  assert.deepEqual(refused, { type: "refused", reason: "invalid_relay_token" });
+  assert.equal(sent.at(-1).type, "end");
+  const forged = await bridge.handleMessage(msg({ type: "setup", customParameters: { leadId: "l1", relayToken: "forged" } }));
+  assert.equal(forged.reason, "invalid_relay_token");
+  const accepted = await bridge.handleMessage(msg({ type: "setup", customParameters: { leadId: "l1", relayToken: "the-issued-token" } }));
+  assert.match(accepted.text, /AI assistant/);
 });

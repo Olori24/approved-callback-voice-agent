@@ -12,6 +12,7 @@
 //   AUDIT_TOKEN=                 if set, /audit requires header x-audit-token
 //   DEMO_REARM=true              re-approve the synthetic demo lead between calls
 import { createServer } from "node:http";
+import { randomBytes } from "node:crypto";
 import { CallbackQueue } from "./engine.mjs";
 import { RelayBridge, conversationRelayTwiml } from "./twilio.mjs";
 import { handleDashboard } from "./dashboard.mjs";
@@ -34,21 +35,44 @@ function derivePublicWssUrl() {
 }
 const publicWssUrl = derivePublicWssUrl();
 
+// Hard ceilings clamp env values (see intEnv): even a mis-typed env var
+// cannot raise the demo past 300s per call, 5 concurrent, 50 calls a day.
 const config = {
   callsEnabled: boolEnv(process.env.CALLS_ENABLED, true),
-  maxCallSeconds: intEnv(process.env.MAX_CALL_SECONDS, 180),
-  maxConcurrentCalls: intEnv(process.env.MAX_CONCURRENT_CALLS, 2),
+  maxCallSeconds: intEnv(process.env.MAX_CALL_SECONDS, 180, { max: 300 }),
+  maxConcurrentCalls: intEnv(process.env.MAX_CONCURRENT_CALLS, 2, { max: 5 }),
   demoRearm: boolEnv(process.env.DEMO_REARM, true),
   allowlist: parseAllowlist(process.env.ALLOWED_CALLER_NUMBERS),
   twilioAuthToken: process.env.TWILIO_AUTH_TOKEN || null,
   auditToken: process.env.AUDIT_TOKEN || null,
 };
-const rateLimiter = new RateLimiter({ limit: intEnv(process.env.TWIML_RATE_LIMIT_PER_MIN, 10), windowMs: 60_000 });
-const dailyCap = new DailyCap({ limit: intEnv(process.env.MAX_CALLS_PER_DAY, 15) });
+const rateLimiter = new RateLimiter({ limit: intEnv(process.env.TWIML_RATE_LIMIT_PER_MIN, 10, { max: 60 }), windowMs: 60_000 });
+const dailyCap = new DailyCap({ limit: intEnv(process.env.MAX_CALLS_PER_DAY, 15, { max: 50 }) });
 let activeCalls = 0;
 const bridges = [{ turnLatencies: [] }]; // [0] archives latency from closed calls; live bridges follow
 const llm = StreamingLlm.fromEnv(); // null unless LLM_API_KEY+LLM_MODEL set (deterministic mode)
 const startedAt = Date.now();
+
+// Single-use Relay session tokens. /twiml issues one only after the kill
+// switch, allowlist, rate limit, concurrency and daily cap all pass, and
+// embeds it in the TwiML as a ConversationRelay Parameter. The WebSocket
+// bridge refuses setup without a live token, so the public wss:// URL
+// cannot be used directly to bypass the spend guards (or burn LLM credit).
+const relayTokens = new Map(); // token -> expiry epoch ms
+const RELAY_TOKEN_TTL_MS = 120_000;
+function issueRelayToken() {
+  const now = Date.now();
+  for (const [token, expiry] of relayTokens) if (expiry <= now) relayTokens.delete(token);
+  const token = randomBytes(24).toString("base64url");
+  relayTokens.set(token, now + RELAY_TOKEN_TTL_MS);
+  return token;
+}
+function consumeRelayToken(token) {
+  if (!token || typeof token !== "string") return false;
+  const expiry = relayTokens.get(token);
+  relayTokens.delete(token); // single use, valid or not
+  return expiry !== undefined && expiry > Date.now();
+}
 
 export const queue = new CallbackQueue();
 
@@ -81,13 +105,14 @@ function readBody(req) {
   return new Promise((resolve) => {
     const chunks = [];
     let size = 0;
+    let tooLarge = false;
     req.on("data", (chunk) => {
       size += chunk.length;
-      if (size > 64_000) req.destroy(); // Twilio webhooks are small; refuse floods
-      else chunks.push(chunk);
+      if (size > 64_000) tooLarge = true; // Twilio webhooks are small; refuse floods
+      else if (!tooLarge) chunks.push(chunk);
     });
-    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf-8")));
-    req.on("error", () => resolve(""));
+    req.on("end", () => resolve(tooLarge ? null : Buffer.concat(chunks).toString("utf-8")));
+    req.on("error", () => resolve(null));
   });
 }
 
@@ -102,9 +127,20 @@ const server = createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
 
   if (url.pathname === "/twiml") {
-    const params = req.method === "POST"
-      ? Object.fromEntries(new URLSearchParams(await readBody(req)))
-      : {};
+    // POST only: the allowlist and signature guards read the caller from
+    // the signed form body. A GET webhook would let anyone spoof From.
+    if (req.method !== "POST") {
+      res.writeHead(405, { "content-type": "application/json", allow: "POST" });
+      res.end(JSON.stringify({ error: "method_not_allowed", hint: "Configure the Twilio voice webhook as HTTP POST." }));
+      return;
+    }
+    const rawBody = await readBody(req);
+    if (rawBody === null) {
+      res.writeHead(413, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "body_too_large" }));
+      return;
+    }
+    const params = Object.fromEntries(new URLSearchParams(rawBody));
     if (config.twilioAuthToken) {
       const ok = validateTwilioSignature({
         authToken: config.twilioAuthToken,
@@ -118,8 +154,19 @@ const server = createServer(async (req, res) => {
         return;
       }
     }
-    const from = params.From ?? url.searchParams.get("From") ?? "";
+    const from = params.From ?? "";
     const ip = String(req.headers["x-forwarded-for"] ?? req.socket.remoteAddress ?? "unknown").split(",")[0].trim();
+    // Refuse unknown or unapproved leads before consuming a daily-cap
+    // slot, so probing with bogus leadIds cannot exhaust the judges' cap.
+    rearmDemoLead();
+    const leadId = url.searchParams.get("leadId") ?? "lead-demo-1";
+    const lead = queue.leads.get(leadId);
+    if (!lead || lead.status !== "approved" || queue.suppressionList.has(lead.phone)) {
+      console.log(`call refused: lead_not_callable (${leadId})`);
+      res.writeHead(200, { "content-type": "text/xml" });
+      res.end(refusalTwiml());
+      return;
+    }
     const verdict = evaluateCall({
       callsEnabled: config.callsEnabled,
       from,
@@ -136,9 +183,7 @@ const server = createServer(async (req, res) => {
       res.end(refusalTwiml());
       return;
     }
-    rearmDemoLead();
-    const leadId = url.searchParams.get("leadId") ?? "lead-demo-1";
-    res.end(conversationRelayTwiml({ websocketUrl: publicWssUrl, leadId }));
+    res.end(conversationRelayTwiml({ websocketUrl: publicWssUrl, leadId, relayToken: issueRelayToken() }));
     return;
   }
 
@@ -183,7 +228,7 @@ try {
       return;
     }
     activeCalls += 1;
-    const bridge = new RelayBridge(queue, (payload) => socket.send(payload), { llm });
+    const bridge = new RelayBridge(queue, (payload) => socket.send(payload), { llm, validateRelayToken: consumeRelayToken });
     bridges.push(bridge);
     // Hard duration cap: end the Relay session even if the caller stays silent.
     const capTimer = setTimeout(() => {
@@ -202,7 +247,7 @@ try {
   });
   console.log("Conversation Relay WebSocket listening on /relay");
 } catch {
-  console.log("Optional dependency `ws` not installed — TwiML/health/audit endpoints only. Run: npm install");
+  console.log("Optional dependency `ws` not installed, TwiML/health/audit endpoints only. Run: npm install");
 }
 
 server.listen(port, () => console.log(

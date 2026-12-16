@@ -1,4 +1,4 @@
-// Tool calling layer — the only way the agent can touch the outside world.
+// Tool calling layer, the only way the agent can touch the outside world.
 //
 // Every tool is declared with a JSON-Schema definition (the same shape an
 // LLM function-calling API consumes), validated before execution, and
@@ -35,7 +35,7 @@ export const TOOL_SCHEMAS = [
     function: {
       name: "book_followup",
       description:
-        "Book a human follow-up after qualification. Books a callback window only — " +
+        "Book a human follow-up after qualification. Books a callback window only, " +
         "it cannot quote prices, confirm coverage or make any promise to the caller.",
       parameters: {
         type: "object",
@@ -81,7 +81,7 @@ export const TOOL_SCHEMAS = [
 
 const SCHEMA_BY_NAME = new Map(TOOL_SCHEMAS.map((t) => [t.function.name, t.function]));
 
-/** Deterministic short reference code (no randomness — testable, auditable). */
+/** Deterministic short reference code (no randomness, testable, auditable). */
 export function referenceCode(prefix, seed) {
   let hash = 0;
   for (const ch of String(seed)) hash = (hash * 31 + ch.codePointAt(0)) >>> 0;
@@ -122,7 +122,7 @@ export class ToolRegistry {
 
   /**
    * Execute one tool call inside an approved call context.
-   * context: { lead, approval } — the fences are checked against these,
+   * context: { lead, approval }, the fences are checked against these,
    * never against anything the model supplied.
    */
   execute(name, args = {}, context = {}) {
@@ -163,7 +163,7 @@ export class ToolRegistry {
           ? "within two working days"
           : /month|soon/.test(timeline)
             ? "within five working days"
-            : "at a time that suits them — no pressure";
+            : "at a time that suits them, no pressure";
         const booking = {
           reference: referenceCode("ACB", `${lead.id}:${args.channel}`),
           leadId: lead.id,

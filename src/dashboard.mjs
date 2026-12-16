@@ -1,4 +1,4 @@
-// Human approval dashboard — the other half of the product.
+// Human approval dashboard, the other half of the product.
 //
 // The agent cannot dial until a person approves here: queue on the left,
 // boundaries (approved facts + deferred topics) set at approval time,
@@ -6,6 +6,7 @@
 // page. Phone numbers are masked in every API response. If
 // DASHBOARD_TOKEN is set, API calls must send it as x-dashboard-token.
 import { summarizeLatency } from "./twilio.mjs";
+import { tokenMatches } from "./guards.mjs";
 
 export function maskPhone(phone) {
   const digits = String(phone ?? "");
@@ -31,7 +32,7 @@ export function publicLead(lead) {
 
 const PAGE = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Approved Callback — approval queue</title>
+<title>Approved Callback: approval queue</title>
 <style>
 body{font-family:system-ui,sans-serif;margin:0;background:#0c1a14;color:#f4efe4}
 header{padding:20px 28px;border-bottom:3px solid #c9a227}
@@ -105,14 +106,25 @@ document.getElementById("add").onclick = async () => {
 refresh(); setInterval(refresh, 5000);
 </script></body></html>`;
 
+const SECURITY_HEADERS = {
+  "x-content-type-options": "nosniff",
+  "cache-control": "no-store",
+  "referrer-policy": "no-referrer",
+};
+
 function sendJson(res, status, body) {
-  res.writeHead(status, { "content-type": "application/json" });
+  res.writeHead(status, { "content-type": "application/json", ...SECURITY_HEADERS });
   res.end(JSON.stringify(body, null, 2));
 }
 
 async function readJson(req) {
   const chunks = [];
-  for await (const chunk of req) chunks.push(chunk);
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > 64_000) throw new Error("request body too large");
+    chunks.push(chunk);
+  }
   const raw = Buffer.concat(chunks).toString("utf8");
   return raw ? JSON.parse(raw) : {};
 }
@@ -127,13 +139,13 @@ export async function handleDashboard(req, res, { queue, bridges = [], token = p
   const isApi = url.pathname.startsWith("/api/");
   if (url.pathname !== "/" && url.pathname !== "/dashboard" && !isApi) return false;
 
-  if (isApi && token && req.headers["x-dashboard-token"] !== token) {
+  if (isApi && token && !tokenMatches(token, req.headers["x-dashboard-token"])) {
     sendJson(res, 401, { error: "dashboard_token_required" });
     return true;
   }
   try {
     if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/dashboard")) {
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", ...SECURITY_HEADERS });
       res.end(PAGE);
       return true;
     }

@@ -1,4 +1,4 @@
-# Fly.io — NOT the primary host: the $5/mo Free plan requires a card and
+# Fly.io: NOT the primary host: the $5/mo Free plan requires a card and
 # crossing $5 bills the whole month (see docs/DEPLOYMENT.md). Kept so the
 # same Docker image can move there if a card is ever acceptable.
 # Rename `app` to a unique name before `fly launch --no-deploy`.
